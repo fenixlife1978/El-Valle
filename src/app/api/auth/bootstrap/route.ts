@@ -1,6 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { ensureTursoRegistrySchema, getTursoRegistryConfig } from '@/lib/turso/registry';
 import { tursoExecute } from '@/lib/turso/http';
 import { hashPassword } from '@/lib/turso/session';
 export const runtime = 'nodejs';
@@ -19,14 +18,13 @@ export async function POST(request: Request) {
     if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
       return NextResponse.json({ error: 'No autorizado.' }, { status: 401 });
     }
-    await ensureTursoRegistrySchema();
-    const { url, token } = getTursoRegistryConfig();
-    const count = await tursoExecute(url, token, 'SELECT COUNT(*) FROM auth_users');
+    const count = await tursoExecute('local-sqlite', 'local-sqlite', 'SELECT COUNT(*) FROM auth_users');
     if (Number(count.rows[0]?.[0] ?? 0) > 0) return NextResponse.json({ error: 'El bootstrap ya fue utilizado.' }, { status: 409 });
     const hash = await hashPassword(password);
-    await tursoExecute(url, token, "INSERT INTO auth_users (user_id,email,password_hash,role,condo_id,active) VALUES (?,?,?,'super-admin',NULL,1)", [randomUUID(), email, hash]);
+    await tursoExecute('local-sqlite', 'local-sqlite',
+      "INSERT INTO auth_users (user_id,email,password_hash,role,condo_id,active) VALUES (?,?,?,'super-admin',NULL,1)", [randomUUID(), email, hash]);
     return NextResponse.json({ ok: true, message: 'Administrador inicial creado. Retira todas las variables EFAS_BOOTSTRAP_* del servidor.' }, { status: 201 });
   } catch {
-    return NextResponse.json({ error: 'No se pudo inicializar la cuenta. Verifica las variables de servidor y la base central.' }, { status: 500 });
+    return NextResponse.json({ error: 'No se pudo inicializar la cuenta. Verifica la base SQLite local y las variables de servidor.' }, { status: 500 });
   }
 }

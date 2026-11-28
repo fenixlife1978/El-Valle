@@ -124,7 +124,7 @@ export default function SettingsPage() {
         try {
           await setDoc(docRef, defaultSettings);
         } catch (e) {
-          console.error("Error creando configuración inicial en Turso", e);
+          console.error("Error creando configuración inicial en la base local", e);
           toast({ variant: "destructive", title: "Error", description: "No se pudo inicializar la configuración de este condominio." });
           setLoading(false);
         }

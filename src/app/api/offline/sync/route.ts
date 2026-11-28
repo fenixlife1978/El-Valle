@@ -5,13 +5,10 @@ import { getSession } from '@/lib/turso/session';
 
 export const runtime = 'nodejs';
 const PATH = /^[a-zA-Z][a-zA-Z0-9_/-]{0,190}$/;
-const OWNER_WRITABLE = new Set(['payment_reports','paymentReports','payments_reported','reported_payments','payments','_storage_files','survey_responses','surveyResponses','notifications','app_feedback','feedback']);
-const ownerIdOf = (d: any) => d?.ownerId ?? d?.userId ?? d?.createdBy ?? d?.uid ?? d?.reportedBy;
-const validOwnerPayment = (d: any, userId: string) => d?.status === 'pendiente' && (!Array.isArray(d?.beneficiaryIds) || d.beneficiaryIds.every((id: any) => id === userId)) && (!Array.isArray(d?.beneficiaries) || d.beneficiaries.every((item: any) => item?.ownerId === userId));
 
 async function ensureSchema(db: any) {
-  await tursoExecute(db.databaseUrl, db.databaseToken, 'CREATE TABLE IF NOT EXISTS app_documents(collection_name TEXT NOT NULL,document_id TEXT NOT NULL,document_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,version INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection_name,document_id))');
-  await tursoExecute(db.databaseUrl, db.databaseToken, 'CREATE TABLE IF NOT EXISTS processed_operations(idempotency_key TEXT PRIMARY KEY,operation_id TEXT NOT NULL,outcome_json TEXT NOT NULL,processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+  // Las tablas ya existen en la base SQLite local; se verifica la conexión.
+  await tursoExecute(db.databaseUrl, db.databaseToken, 'SELECT 1');
 }
 
 function versionGuard(collection: string, id: string, expected: number) {
@@ -21,7 +18,7 @@ function versionGuard(collection: string, id: string, expected: number) {
   };
 }
 
-async function writeStatements(ops: any[], session: any, condoId: string, db: any) {
+async function writeStatements(ops: any[], session: any, condoId: string) {
   const statements: any[] = [];
   for (const op of ops) {
     if (!op || typeof op.collection !== 'string' || !PATH.test(op.collection) || op.collection.includes('..') ||
@@ -32,23 +29,10 @@ async function writeStatements(ops: any[], session: any, condoId: string, db: an
     const pathCondo = parts[0] === 'condominios' ? parts[1] : null;
     if (pathCondo && pathCondo !== condoId) throw new Error('El lote no puede cruzar condominios.');
 
-    let expected = typeof op.expectedVersion === 'number' && Number.isInteger(op.expectedVersion) ? op.expectedVersion : null;
+    const expected = typeof op.expectedVersion === 'number' && Number.isInteger(op.expectedVersion) ? op.expectedVersion : null;
     const data = op.data;
-    if (session.role === 'owner') {
-      const leaf = op.collection.split('/').pop() || '';
-      if (!op.collection.startsWith('condominios/' + session.condoId + '/') || op.action === 'delete' ||
-          !OWNER_WRITABLE.has(leaf) || ownerIdOf(data) !== session.userId ||
-          (leaf === '_storage_files' && data?.shared === true) || (leaf === 'payments' && !validOwnerPayment(data, session.userId))) {
-        throw new Error('Operación no autorizada para propietarios.');
-      }
-      const old = await tursoExecute(db.databaseUrl, db.databaseToken,
-        'SELECT document_json,version FROM app_documents WHERE collection_name=? AND document_id=? LIMIT 1',
-        [op.collection, op.id]);
-      if (old.rows.length) {
-        const oldData = JSON.parse(String(old.rows[0][0]));
-        if (ownerIdOf(oldData) !== session.userId || (op.collection.split('/').pop() === 'payments' && oldData?.status !== 'pendiente')) throw new Error('No puedes modificar un documento de otro usuario o un pago ya procesado.');
-        expected = Number(old.rows[0][1]);
-      } else expected = 0;
+    if (session.role === 'admin' && !op.collection.startsWith('condominios/' + session.condoId + '/')) {
+      throw new Error('Operación no autorizada.');
     }
 
     if (op.action === 'delete') {
@@ -116,7 +100,7 @@ export async function POST(request: Request) {
               op.payload.operations.length < 1 || op.payload.operations.length > 250 || JSON.stringify(op.payload.operations).length > 10000000) {
             throw new Error('Lote offline inválido: máximo 250 operaciones y 10 MB.');
           }
-          statements = await writeStatements(op.payload.operations, session, condoId, db);
+          statements = await writeStatements(op.payload.operations, session, condoId);
         } else {
           const payload = op.payload && typeof op.payload === 'object' ? op.payload : {};
           const id = typeof payload.id === 'string' ? payload.id : op.id;
@@ -125,23 +109,9 @@ export async function POST(request: Request) {
           const pathParts = collection.split('/');
           const pathCondo = pathParts[0] === 'condominios' ? pathParts[1] : null;
           if (pathCondo && pathCondo !== condoId) throw new Error('La operación offline intenta cruzar condominios.');
-          let expected = Number.isInteger(payload.expectedVersion) && payload.expectedVersion >= 0 ? payload.expectedVersion : null;
-
-          if (session.role === 'owner') {
-            const leaf = collection.split('/').pop() || '';
-            if (!collection.startsWith('condominios/' + session.condoId + '/') || !OWNER_WRITABLE.has(leaf) ||
-                op.action === 'delete' || ownerIdOf(data) !== session.userId ||
-                (leaf === '_storage_files' && data?.shared === true) || (leaf === 'payments' && !validOwnerPayment(data, session.userId))) {
-              throw new Error('Operación no autorizada para propietarios.');
-            }
-            const old = await tursoExecute(db.databaseUrl, db.databaseToken,
-              'SELECT document_json,version FROM app_documents WHERE collection_name=? AND document_id=? LIMIT 1',
-              [collection, id]);
-            if (old.rows.length) {
-              const oldData = JSON.parse(String(old.rows[0][0]));
-              if (ownerIdOf(oldData) !== session.userId || (leaf === 'payments' && oldData?.status !== 'pendiente')) throw new Error('No puedes modificar un documento de otro usuario o un pago ya procesado.');
-              expected = Number(old.rows[0][1]);
-            } else expected = 0;
+          const expected = Number.isInteger(payload.expectedVersion) && payload.expectedVersion >= 0 ? payload.expectedVersion : null;
+          if (session.role === 'admin' && !collection.startsWith('condominios/' + session.condoId + '/')) {
+            throw new Error('Operación no autorizada.');
           }
 
           if (expected !== null) statements.push(versionGuard(collection, id, expected));

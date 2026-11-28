@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // better-sqlite3 es un módulo nativo: debe ejecutarse en Node, no empaquetarse.
+  serverExternalPackages: ['better-sqlite3'],
   experimental: {
     serverActions: {
       allowedOrigins: [

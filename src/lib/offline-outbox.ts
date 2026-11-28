@@ -2,7 +2,7 @@
  * Cola local duradera para operaciones que no pudieron llegar al servidor.
  *
  * Importante: esta cola NO es la base de datos oficial. Una operación solo se
- * considera confirmada cuando el endpoint de Turso responde con éxito.
+ * considera confirmada cuando el endpoint local responde con éxito.
  * Nunca guardar aquí contraseñas, tokens ni credenciales de Turso.
  */
 export type OfflineOperationStatus = 'pending' | 'syncing' | 'failed' | 'conflict';

@@ -2,7 +2,6 @@ import 'server-only';
 import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { cookies } from 'next/headers';
-import { ensureTursoRegistrySchema, getTursoRegistryConfig } from '@/lib/turso/registry';
 import { tursoExecute } from '@/lib/turso/http';
 
 const scrypt = promisify(scryptCallback);
@@ -11,13 +10,18 @@ const SESSION_SECONDS = 60 * 60 * 12;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 8;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
-export interface EfasSession { userId: string; email: string; role: 'super-admin' | 'admin' | 'owner'; condoId: string | null; exp: number; }
+const LOCAL = 'local-sqlite';
+const ALLOWED_ROLES = ['super-admin', 'admin'] as const;
+export type EfasRole = (typeof ALLOWED_ROLES)[number];
+export interface EfasSession { userId: string; email: string; role: EfasRole; condoId: string | null; exp: number; }
+
 function secret(): string {
   const value = process.env.SESSION_SECRET;
   if (!value || value.length < 32) throw new Error('SESSION_SECRET debe tener al menos 32 caracteres.');
   return value;
 }
 function sign(value: string): string { return createHmac('sha256', secret()).update(value).digest('base64url'); }
+
 export async function hashPassword(password: string): Promise<string> {
   if (password.length < 12 || password.length > 200) throw new Error('La contraseña debe tener entre 12 y 200 caracteres.');
   const salt = randomBytes(16).toString('base64url');
@@ -34,9 +38,7 @@ export async function verifyPassword(password: string, encoded: string): Promise
   } catch { return false; }
 }
 export async function loginLockoutSeconds(email: string): Promise<number> {
-  await ensureTursoRegistrySchema();
-  const { url, token } = getTursoRegistryConfig();
-  const result = await tursoExecute(url, token, 'SELECT attempts, window_started_at, locked_until FROM auth_login_attempts WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
+  const result = await tursoExecute(LOCAL, LOCAL, 'SELECT attempts, window_started_at, locked_until FROM auth_login_attempts WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
   const row = result.rows[0];
   if (!row) return 0;
   const now = Date.now();
@@ -49,11 +51,9 @@ export async function loginLockoutSeconds(email: string): Promise<number> {
 }
 /** UPSERT atómico: intentos concurrentes no pueden sobrescribir el contador con un valor antiguo. */
 export async function recordLoginFailure(email: string): Promise<void> {
-  await ensureTursoRegistrySchema();
-  const { url, token } = getTursoRegistryConfig();
   const normalized = email.trim().toLowerCase();
   const now = Date.now();
-  await tursoExecute(url, token, `INSERT INTO auth_login_attempts(email, attempts, window_started_at, locked_until, updated_at)
+  await tursoExecute(LOCAL, LOCAL, `INSERT INTO auth_login_attempts(email, attempts, window_started_at, locked_until, updated_at)
     VALUES(?, 1, ?, 0, CURRENT_TIMESTAMP)
     ON CONFLICT(email) DO UPDATE SET
       attempts = CASE WHEN ? - auth_login_attempts.window_started_at >= ? THEN 1 ELSE auth_login_attempts.attempts + 1 END,
@@ -65,9 +65,7 @@ export async function recordLoginFailure(email: string): Promise<void> {
     [normalized, now, now, LOGIN_WINDOW_MS, now, LOGIN_WINDOW_MS, now, now, LOGIN_WINDOW_MS, LOGIN_MAX_FAILURES, now, LOGIN_LOCK_MS]);
 }
 export async function clearLoginFailures(email: string): Promise<void> {
-  await ensureTursoRegistrySchema();
-  const { url, token } = getTursoRegistryConfig();
-  await tursoExecute(url, token, 'DELETE FROM auth_login_attempts WHERE email = ?', [email.trim().toLowerCase()]);
+  await tursoExecute(LOCAL, LOCAL, 'DELETE FROM auth_login_attempts WHERE email = ?', [email.trim().toLowerCase()]);
 }
 export async function createSession(session: Omit<EfasSession, 'exp'>): Promise<void> {
   const payload = Buffer.from(JSON.stringify({ ...session, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS })).toString('base64url');
@@ -92,10 +90,9 @@ export async function getSession(): Promise<EfasSession | null> {
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as EfasSession;
     if (!parsed.userId || !parsed.email || !parsed.exp || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
-    if (!['super-admin', 'admin', 'owner'].includes(parsed.role)) return null;
-    // Revalidate every signed cookie against the central registry so disabled or changed accounts lose access immediately.
-    const { url, token } = getTursoRegistryConfig();
-    const current = await tursoExecute(url, token, 'SELECT email, role, condo_id, active FROM auth_users WHERE user_id = ? LIMIT 1', [parsed.userId]);
+    if (!ALLOWED_ROLES.includes(parsed.role)) return null;
+    // Revalidar la cookie firmada contra el registro local: una cuenta desactivada pierde acceso de inmediato.
+    const current = await tursoExecute(LOCAL, LOCAL, 'SELECT email, role, condo_id, active FROM auth_users WHERE user_id = ? LIMIT 1', [parsed.userId]);
     const row = current.rows[0];
     if (!row || (row[3] !== 1 && row[3] !== '1')) return null;
     if (String(row[0]).toLowerCase() !== parsed.email.toLowerCase() || String(row[1]) !== parsed.role || (row[2] == null ? null : String(row[2])) !== parsed.condoId) return null;
@@ -104,7 +101,7 @@ export async function getSession(): Promise<EfasSession | null> {
 }
 export async function requireAdminSession(): Promise<EfasSession> {
   const session = await getSession();
-  if (!session || !['super-admin', 'admin'].includes(session.role)) throw new Error('UNAUTHORIZED');
+  if (!session || !ALLOWED_ROLES.includes(session.role)) throw new Error('UNAUTHORIZED');
   if (session.condoId) {
     const { findCondoDatabase } = await import('@/lib/turso/registry');
     await findCondoDatabase(session.condoId);
@@ -112,13 +109,11 @@ export async function requireAdminSession(): Promise<EfasSession> {
   return session;
 }
 export async function findAuthUser(email: string) {
-  await ensureTursoRegistrySchema();
-  const { url, token } = getTursoRegistryConfig();
-  const result = await tursoExecute(url, token, 'SELECT user_id, email, password_hash, role, condo_id, active FROM auth_users WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
+  const result = await tursoExecute(LOCAL, LOCAL, 'SELECT user_id, email, password_hash, role, condo_id, active FROM auth_users WHERE email = ? LIMIT 1', [email.trim().toLowerCase()]);
   const row = result.rows[0] as unknown[] | undefined;
   if (!row) return null;
   const [userId, userEmail, passwordHash, role, condoId, active] = row;
   if (active !== 1 && active !== '1') return null;
-  if (!['super-admin', 'admin', 'owner'].includes(String(role))) return null;
-  return { userId: String(userId), email: String(userEmail), passwordHash: String(passwordHash), role: String(role) as EfasSession['role'], condoId: condoId == null ? null : String(condoId) };
+  if (!ALLOWED_ROLES.includes(String(role) as EfasRole)) return null;
+  return { userId: String(userId), email: String(userEmail), passwordHash: String(passwordHash), role: String(role) as EfasRole, condoId: condoId == null ? null : String(condoId) };
 }

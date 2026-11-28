@@ -38,3 +38,9 @@ pnpm-debug.log*
 next-env.d.ts
 service-account.json
 service-account.json
+
+# local SQLite database
+/data/
+*.db
+*.db-wal
+*.db-shm

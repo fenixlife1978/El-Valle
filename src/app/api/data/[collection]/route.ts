@@ -6,12 +6,11 @@ import { getSession } from '@/lib/turso/session';
 
 export const runtime = 'nodejs';
 const VALID_PATH = /^[a-zA-Z][a-zA-Z0-9_/-]{0,190}$/;
-const OWNER_WRITABLE = new Set(['payment_reports','paymentReports','payments_reported','reported_payments','payments','_storage_files','survey_responses','surveyResponses','notifications','app_feedback','feedback']);
-const OWNER_SHARED_READ = new Set(['condominios','config','settings','extraordinary_campaigns','surveys','exchange_rates','company','billboard_announcements','announcements','community_updates','payment_methods','paymentMethods','published_reports']);
 
 async function context(request: Request, routeCollection: string) {
   const session = await getSession();
   if (!session) throw new Error('UNAUTHORIZED');
+  if (session.role !== 'super-admin' && session.role !== 'admin') throw new Error('FORBIDDEN');
   const url = new URL(request.url);
   const collection = routeCollection === 'documents' ? (url.searchParams.get('collection') || '') : routeCollection;
   if (!VALID_PATH.test(collection) || collection.includes('..') || collection.startsWith('/') || collection.endsWith('/')) {
@@ -23,7 +22,7 @@ async function context(request: Request, routeCollection: string) {
   const condoId = session.role === 'super-admin' ? requested : session.condoId;
   if (!condoId || (session.role !== 'super-admin' && requested && requested !== session.condoId) ||
       (pathCondo && pathCondo !== condoId)) throw new Error('FORBIDDEN');
-  if (session.role === 'owner' && collection !== 'condominios' && !collection.startsWith('condominios/' + session.condoId + '/')) {
+  if (session.role === 'admin' && !collection.startsWith('condominios/' + session.condoId + '/')) {
     throw new Error('FORBIDDEN');
   }
   const db = await findCondoDatabase(condoId);
@@ -36,16 +35,6 @@ function fail(error: unknown) {
   const status = message === 'UNAUTHORIZED' ? 401 : message === 'FORBIDDEN' ? 403 :
     message === 'INVALID_COLLECTION' ? 400 : message === 'CONDO_NOT_FOUND' ? 404 : 500;
   return NextResponse.json({ error: status === 500 ? 'Error interno procesando la solicitud.' : message }, { status });
-}
-
-function ownerIdOf(data: any) {
-  return data?.ownerId ?? data?.userId ?? data?.createdBy ?? data?.uid ?? data?.reportedBy;
-}
-
-function canOwnerWrite(collection: string, data: any, userId: string) {
-  const leaf = collection.split('/').pop() || '';
-  const ownPayment = data?.status === 'pendiente' && (!Array.isArray(data?.beneficiaryIds) || data.beneficiaryIds.every((id: any) => id === userId)) && (!Array.isArray(data?.beneficiaries) || data.beneficiaries.every((item: any) => item?.ownerId === userId));
-  return OWNER_WRITABLE.has(leaf) && ownerIdOf(data) === userId && (leaf !== '_storage_files' || data?.shared !== true) && (leaf !== 'payments' || ownPayment);
 }
 
 function versionGuard(collection: string, id: string, expected: number) {
@@ -74,22 +63,12 @@ async function handleBatch(request: Request) {
       const parts = op.collection.split('/');
       const pathCondo = parts[0] === 'condominios' ? parts[1] : null;
       if (pathCondo && pathCondo !== ctx.condoId) return NextResponse.json({ error: 'El lote no puede cruzar condominios.' }, { status: 403 });
-      if (ctx.session.role === 'owner' && (!op.collection.startsWith('condominios/' + ctx.session.condoId + '/') || op.action === 'delete')) {
+      if (ctx.session.role === 'admin' && !op.collection.startsWith('condominios/' + ctx.session.condoId + '/')) {
         return NextResponse.json({ error: 'Operación no autorizada.' }, { status: 403 });
       }
 
-      let expected = typeof op.expectedVersion === 'number' && Number.isInteger(op.expectedVersion) ? op.expectedVersion : null;
+      const expected = typeof op.expectedVersion === 'number' && Number.isInteger(op.expectedVersion) ? op.expectedVersion : null;
       const data = op.data;
-      if (ctx.session.role === 'owner') {
-        if (!canOwnerWrite(op.collection, data, ctx.session.userId)) return NextResponse.json({ error: 'Operación no autorizada para propietarios.' }, { status: 403 });
-        const old = await tursoExecute(ctx.db.databaseUrl, ctx.db.databaseToken,
-          'SELECT document_json,version FROM app_documents WHERE collection_name=? AND document_id=? LIMIT 1', [op.collection, op.id]);
-        if (old.rows.length) {
-          const oldData = JSON.parse(String(old.rows[0][0]));
-          if (ownerIdOf(oldData) !== ctx.session.userId || (op.collection.split('/').pop() === 'payments' && oldData?.status !== 'pendiente')) return NextResponse.json({ error: 'No puedes modificar un documento de otro usuario o un pago ya procesado.' }, { status: 403 });
-          expected = Number(old.rows[0][1]);
-        } else expected = 0;
-      }
 
       if (op.action === 'delete') {
         if (expected !== null) statements.push(versionGuard(op.collection, op.id, expected));
@@ -131,16 +110,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ coll
       ? 'SELECT document_id,document_json,updated_at,version FROM app_documents WHERE collection_name=? AND document_id=? LIMIT 1'
       : 'SELECT document_id,document_json,updated_at,version FROM app_documents WHERE collection_name=? ORDER BY updated_at DESC, document_id ASC LIMIT 1000 OFFSET ?';
     const result = await tursoExecute(ctx.db.databaseUrl, ctx.db.databaseToken, sql, id ? [ctx.collection, id] : [ctx.collection, offset]);
-    let documents = result.rows.map(row => ({ id: String(row[0]), data: JSON.parse(String(row[1])), updatedAt: row[2], version: Number(row[3] || 1) }));
-    if (ctx.session.role === 'owner') {
-      const leaf = ctx.collection.split('/').pop() || '';
-      if (ctx.collection === 'condominios') documents = documents.filter(d => d.id === ctx.session.condoId);
-      else if (['owners','propietarios'].includes(leaf)) documents = documents.filter(d => d.id === ctx.session.userId);
-      else if (leaf === 'notifications') documents = documents.filter(d => d.id === ctx.session.userId || ownerIdOf(d.data) === ctx.session.userId);
-      else if (leaf === 'config') documents = documents.filter(d => d.id !== 'authorization');
-      else if (leaf === '_storage_files') documents = documents.filter(d => d.data?.shared === true || ownerIdOf(d.data) === ctx.session.userId);
-      else if (!OWNER_SHARED_READ.has(leaf)) documents = documents.filter(d => ownerIdOf(d.data) === ctx.session.userId);
-    }
+    const documents = result.rows.map(row => ({ id: String(row[0]), data: JSON.parse(String(row[1])), updatedAt: row[2], version: Number(row[3] || 1) }));
     return NextResponse.json({ documents, hasMore: !id && result.rows.length === 1000, nextOffset: !id && result.rows.length === 1000 ? offset + result.rows.length : null });
   } catch (error) {
     return fail(error);
@@ -156,12 +126,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ col
     const id = typeof body.id === 'string' && body.id.length <= 512 ? body.id : randomUUID();
     if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
       return NextResponse.json({ error: 'El documento debe ser un objeto JSON.' }, { status: 400 });
-    }
-    if (ctx.session.role === 'owner') {
-      if (!canOwnerWrite(ctx.collection, body.data, ctx.session.userId)) return NextResponse.json({ error: 'Tu rol no puede modificar este tipo de documento.' }, { status: 403 });
-      const old = await tursoExecute(ctx.db.databaseUrl, ctx.db.databaseToken,
-        'SELECT document_json FROM app_documents WHERE collection_name=? AND document_id=? LIMIT 1', [ctx.collection, id]);
-      if (old.rows.length) { const oldData = JSON.parse(String(old.rows[0][0])); if (ownerIdOf(oldData) !== ctx.session.userId || (ctx.collection.split('/').pop() === 'payments' && oldData?.status !== 'pendiente')) return NextResponse.json({ error: 'No puedes modificar un documento de otro usuario o un pago ya procesado.' }, { status: 403 }); }
     }
     const json = JSON.stringify(body.data);
     if (json.length > 500000) return NextResponse.json({ error: 'Documento demasiado grande.' }, { status: 413 });
@@ -193,7 +157,6 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ c
   try {
     const route = await params;
     const ctx = await context(request, route.collection);
-    if (ctx.session.role === 'owner') return NextResponse.json({ error: 'Los propietarios no pueden eliminar documentos mediante esta operación.' }, { status: 403 });
     const body = await request.json();
     if (typeof body.id !== 'string' || !body.id) return NextResponse.json({ error: 'Falta el ID del documento.' }, { status: 400 });
     await tursoExecute(ctx.db.databaseUrl, ctx.db.databaseToken, 'DELETE FROM app_documents WHERE collection_name=? AND document_id=?', [ctx.collection, body.id]);

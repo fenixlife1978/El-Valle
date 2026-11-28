@@ -24,7 +24,7 @@ export interface OfflineSyncState {
 
 /**
  * Coordinates an offline outbox with an authenticated API sender supplied by
- * the caller. The hook does not decide what is authorized or write to Turso;
+ * the caller. The hook does not decide what is authorized or write to the database;
  * the server remains responsible for tenant checks and idempotency.
  */
 export function useOfflineSync(condoId: string | null, userId: string | null, send: OfflineSender): OfflineSyncState {

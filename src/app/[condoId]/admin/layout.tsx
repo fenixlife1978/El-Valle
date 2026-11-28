@@ -101,11 +101,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             }
 
             const userRole = role?.toLowerCase();
-            const isSuperAdmin = user.email === 'vallecondo@gmail.com';
-            // Corregido: Ahora incluye 'admin' para coincidir con el sistema [cite: 8, 13]
-            const isAdmin = userRole === 'admin' || userRole === 'administrador' || userRole === 'super-admin';
+            const isAdmin = userRole === 'admin' || userRole === 'super-admin';
 
-            if (!isSuperAdmin && !isAdmin) {
+            if (!isAdmin) {
                 console.warn("Acceso denegado: Usuario sin rol administrativo");
                 router.replace('/welcome');
             }
@@ -117,11 +115,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         router.push('/super-admin');
     };
 
-    const isSuperAdmin = user?.email === 'vallecondo@gmail.com';
     const userRoleLower = role?.toLowerCase();
-    // Corregido: Sincronización de constantes con la nueva lógica de validación [cite: 8, 13]
-    const isAdmin = userRoleLower === 'admin' || userRoleLower === 'administrador' || userRoleLower === 'super-admin';
-    const authorized = isSuperAdmin || isAdmin;
+    // Acceso exclusivo para super-admin y admin.
+    const authorized = userRoleLower === 'admin' || userRoleLower === 'super-admin';
 
     if (loading || !user || !authorized) {
         return (

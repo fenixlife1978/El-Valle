@@ -1,4 +1,4 @@
-// EFAS CondoSys now uses authenticated Turso APIs; no Firebase client is initialized here.
+// EFAS CondoSys usa la base SQLite local del servidor; no se inicializa ningún cliente Firebase.
 import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getStorage, type FirebaseStorage } from 'firebase/storage';
 import { getAuth, type Auth } from 'firebase/auth';

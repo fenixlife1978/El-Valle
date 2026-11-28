@@ -22,5 +22,5 @@ export async function POST(request: Request) {
     await clearLoginFailures(email);
     await createSession({ userId: user.userId, email: user.email, role: user.role, condoId: user.condoId });
     return NextResponse.json({ ok: true, user: { userId: user.userId, email: user.email, role: user.role, condoId: user.condoId } });
-  } catch { return NextResponse.json({ error: 'No se pudo iniciar sesión. Verifica la configuración de autenticación Turso.' }, { status: 500 }); }
+  } catch { return NextResponse.json({ error: 'No se pudo iniciar sesión. Verifica la base SQLite local y el secreto de sesión.' }, { status: 500 }); }
 }

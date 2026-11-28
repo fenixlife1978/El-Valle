@@ -1,18 +1,19 @@
-name: Validate Turso foundation
+name: Build EFAS CondoSys (SQLite local)
 
 on:
   push:
     branches:
-      - turso-offline-foundation
+      - main
+      - 'freebuff/**'
   pull_request:
     branches:
-      - turso-offline-foundation
+      - main
 
 permissions:
   contents: read
 
 jobs:
-  validate:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,5 +30,14 @@ jobs:
         run: npm run typecheck
       - name: Service worker syntax check
         run: node --check public/sw.js
-      - name: Production build check (no deployment)
+      - name: Production build
         run: npm run build
+        env:
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-build-secret-at-least-32-characters-long' }}
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: efas-condosys-build
+          path: .next
+          if-no-files-found: error
+          retention-days: 14

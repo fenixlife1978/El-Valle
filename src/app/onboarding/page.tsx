@@ -12,11 +12,11 @@ export default function OnboardingPage() {
         <CardHeader className="text-center">
           <div className="mx-auto mb-3"><Building2 className="h-10 w-10 text-primary" /></div>
           <CardTitle>Activación de condominio</CardTitle>
-          <CardDescription>El alta y aprovisionamiento de bases de datos se gestiona desde EFAS CondoSys.</CardDescription>
+          <CardDescription>El alta de condominios se gestiona desde EFAS CondoSys.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm text-muted-foreground">
-          <p>El sistema crea una base de datos Turso independiente para cada condominio y registra al administrador inicial de forma segura.</p>
-          <p>Por seguridad, esta pantalla ya no activa condominios con claves heredadas ni crea cuentas en Firebase. Contacta al superadministrador para dar de alta tu condominio.</p>
+          <p>El sistema registra cada condominio en la base de datos SQLite local y crea al administrador inicial de forma segura.</p>
+          <p>Por seguridad, esta pantalla no activa condominios por sí sola. Contacta al superadministrador para dar de alta tu condominio.</p>
         </CardContent>
         <CardFooter className="flex flex-col gap-3">
           <Button asChild className="w-full"><Link href="/login?role=admin"><ShieldCheck className="mr-2 h-4 w-4" />Acceso administrativo</Link></Button>

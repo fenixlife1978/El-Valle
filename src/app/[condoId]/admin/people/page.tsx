@@ -182,13 +182,19 @@ export default function OwnersManagement() {
                     }, { merge: true });
                     toast({ title: "Usuario actualizado" });
                 } else {
-                    const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email!, password!);
-                    const newUser = userCredential.user;
-                    await signOut(secondaryAuth);
+                    // Solo los administradores reciben credenciales de acceso; los propietarios son registros de datos.
+                    let newId: string;
+                    if (role === 'administrador') {
+                        const userCredential = await createUserWithEmailAndPassword(secondaryAuth, email!, password!);
+                        newId = userCredential.user.uid;
+                        await signOut(secondaryAuth);
+                    } else {
+                        newId = crypto.randomUUID();
+                    }
 
-                    const userRef = doc(db, "condominios", workingCondoId, ownersCollectionName, newUser.uid);
+                    const userRef = doc(db, "condominios", workingCondoId, ownersCollectionName, newId);
                     await setDoc(userRef, {
-                        uid: newUser.uid, name, email, role, 
+                        uid: newId, name, email, role,
                         balance: Number(balance), properties: role === 'propietario' ? properties : [],
                         condominioId: workingCondoId, createdAt: serverTimestamp()
                     });

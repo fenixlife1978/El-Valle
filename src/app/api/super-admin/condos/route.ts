@@ -39,8 +39,8 @@ export async function POST(request: Request) {
     if (exists.rows.length) return NextResponse.json({ error: 'Ese correo ya pertenece a una cuenta.' }, { status: 409 });
 
     const condoId = 'condo-' + randomUUID();
-    // Siempre se crea una base independiente por condominio, aunque el registro central
-    // resida en condosys y se reutilicen las variables TURSO_DATABASE_URL/TURSO_AUTH_TOKEN.
+    // Todos los condominios comparten la base SQLite local y quedan aislados por el
+    // prefijo `condominios/<condoId>/...` de cada colección.
     const provisioned = await provisionCondoDatabase({ condoId, displayName });
     const databaseName = provisioned.databaseName;
 
@@ -51,11 +51,7 @@ export async function POST(request: Request) {
       [userId, adminEmail, passwordHash, condoId]);
 
     const db = await findCondoDatabase(condoId);
-    if (!db) throw new Error('No se pudo abrir la base del condominio.');
-    await tursoExecute(db.databaseUrl, db.databaseToken,
-      'CREATE TABLE IF NOT EXISTS app_documents(collection_name TEXT NOT NULL,document_id TEXT NOT NULL,document_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,version INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(collection_name,document_id))');
-    await tursoExecute(db.databaseUrl, db.databaseToken,
-      'CREATE TABLE IF NOT EXISTS processed_operations(idempotency_key TEXT PRIMARY KEY,operation_id TEXT NOT NULL,outcome_json TEXT NOT NULL,processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)');
+    if (!db) throw new Error('No se pudo abrir el registro del condominio.');
 
     const now = new Date().toISOString();
     const registrationKey = 'KEY-' + randomUUID().slice(0, 8).toUpperCase();
@@ -71,7 +67,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     const status = message === 'UNAUTHORIZED' ? 401 : 500;
-    return NextResponse.json({ error: status === 401 ? 'Debes iniciar sesión como superadministrador.' : 'No se pudo crear el condominio. Revisa la configuración de Turso.' }, { status });
+    return NextResponse.json({ error: status === 401 ? 'Debes iniciar sesión como superadministrador.' : 'No se pudo crear el condominio. Revisa la base SQLite local.' }, { status });
   }
 }
 

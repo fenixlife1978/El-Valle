@@ -1,16 +1,16 @@
-# EFAS CondoSys: plan de persistencia Turso + operación offline
+# EFAS CondoSys: persistencia SQLite local + operación offline
 
 ## Contrato de datos
-- Turso es la autoridad central para usuarios, permisos, cuotas, pagos, recibos, gastos, auditoría y configuración.
+- La base SQLite local del servidor es la autoridad para usuarios, permisos, cuotas, pagos, recibos, gastos, auditoría y configuración.
 - La base local del navegador es una cola temporal y una copia de lectura explícitamente marcada como posiblemente desactualizada; nunca se presenta como confirmación del servidor.
-- Cada condominio se aísla con un identificador de tenant validado en el servidor y su propia base de datos Turso.
-- Los tokens de Turso y el token de la API de plataforma existen únicamente en el servidor.
+- Cada condominio se aísla con un identificador de tenant validado en el servidor dentro de la misma base SQLite local.
+- El archivo SQLite y la firma de sesión existen únicamente en el servidor.
 
 ## Flujo de una operación offline
 1. Validar en cliente lo que se pueda validar sin autoridad del servidor y generar una clave de idempotencia estable.
 2. Guardar la intención en IndexedDB antes de confirmar al usuario que quedó guardada localmente.
 3. Mostrar estado Pendiente y evitar afirmar que el pago quedó registrado definitivamente.
-4. Al recuperar conectividad, enviar operaciones ordenadas al API autenticado; el API valida tenant, permisos y reglas financieras y aplica la clave de idempotencia en una transacción Turso.
+4. Al recuperar conectividad, enviar operaciones ordenadas al API autenticado; el API valida tenant, permisos y reglas financieras y aplica la clave de idempotencia en una transacción SQLite.
 5. Borrar la entrada local solo después de la confirmación del servidor. Los conflictos se conservan para revisión y los errores se reintentan sin duplicar movimientos.
 
 ## Límites de seguridad e integridad

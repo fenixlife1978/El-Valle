@@ -4,7 +4,7 @@ import { memoryCache } from './memory-cache';
 
 const key=(condoId:string,ownerId:string)=>'debts_'+condoId+'_'+ownerId;
 
-// Legacy name retained for callers; Turso is the only persisted source of truth.
+// Legacy name retained for callers; la base SQLite local es la única fuente persistida.
 export const syncDebtsToRealtime = async (condoId:string,ownerId:string) => {
   const q=query(collection(db,'condominios',condoId,'debts'),where('ownerId','==',ownerId));
   const snapshot=await getDocs(q);

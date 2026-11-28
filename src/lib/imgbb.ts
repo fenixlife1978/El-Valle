@@ -1,7 +1,7 @@
 import { getStorage, ref, uploadBytes, getDownloadURL } from '@/lib/turso/storage-compat';
 import { compressImageAsBlob } from '@/lib/utils';
 
-// Nombre histórico conservado para no romper pantallas; los archivos ahora se guardan en la base Turso del condominio.
+// Nombre histórico conservado para no romper pantallas; los archivos ahora se guardan en la base SQLite local del condominio.
 export async function uploadToImgbb(file: File, shared = false): Promise<string | null> {
   try {
     if (!file || !file.type.startsWith('image/')) throw new Error('Selecciona un archivo de imagen.');
@@ -21,7 +21,7 @@ export async function uploadToImgbb(file: File, shared = false): Promise<string 
     const uploaded=await uploadBytes(storageRef,compressed,{contentType:'image/jpeg'});
     return await getDownloadURL(uploaded.ref);
   } catch(error) {
-    console.error('Error guardando imagen en Turso:',error);
+    console.error('Error guardando imagen en la base local:',error);
     return null;
   }
 }
