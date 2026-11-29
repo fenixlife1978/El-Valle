@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "seed:superadmin": "node scripts/seed-superadmin.mjs",
     "clean": "rm -rf .next && rm -rf node_modules/.cache && npm run dev"
   },
   "dependencies": {

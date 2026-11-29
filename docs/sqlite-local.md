@@ -42,6 +42,20 @@ EFAS_BOOTSTRAP_TOKEN="token-aleatorio-de-al-menos-32-caracteres"
 
 `POST /api/auth/bootstrap` con la cabecera `x-bootstrap-token` crea el primer `super-admin`. Solo funciona si `auth_users` está vacía.
 
+### Sembrar desde la línea de comandos
+
+Como `data/efas-local.db` está ignorado por Git, en una máquina nueva la cuenta inicial se crea con el script versionado `scripts/seed-superadmin.mjs`, sin necesidad de levantar el servidor:
+
+```bash
+EFAS_BOOTSTRAP_ADMIN_EMAIL="admin@ejemplo.com" \
+EFAS_BOOTSTRAP_ADMIN_PASSWORD="contraseña-de-12-o-mas-caracteres" \
+npm run seed:superadmin
+```
+
+- Crea el esquema si la base no existe y respeta `LOCAL_SQLITE_PATH`.
+- Usa el mismo hash `scrypt-v1` que el login, así que la cuenta sirve de inmediato.
+- Si la cuenta ya existe, no hace cambios; si ya hay otras cuentas, se niega a continuar.
+
 ## Roles
 
 - `super-admin`: administra el registro de condominios y puede entrar en modo soporte.
